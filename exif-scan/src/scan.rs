@@ -289,4 +289,91 @@ mod tests {
             serde_json::from_str(String::from_utf8(out).unwrap().trim_end()).unwrap();
         assert_eq!(v["takeout_sidecar_present"], false);
     }
+
+    // --- Real-EXIF integration test --------------------------------------
+    //
+    // Closes the "integration against a real EXIF file is deferred to a
+    // follow-up PR" gap from the exif-scan crate's first merge (#245).
+    //
+    // Approach: hand-construct a minimal valid TIFF with an EXIF IFD0
+    // carrying Make / Model / DateTime, write it to a tempdir with a
+    // ".tiff" extension, scan, assert the scanner surfaces the exact
+    // field values. TIFF (not JPEG) because a minimal TIFF is just a
+    // header + IFD; a minimal parseable JPEG would also need SOF / DQT /
+    // DHT / SOS / entropy-coded data, which is far more boilerplate for
+    // no additional coverage. The EXIF-parsing path is identical.
+
+    fn minimal_tiff_with_make_model_date() -> Vec<u8> {
+        // Byte layout documented alongside each push_* call. All offsets
+        // are from the start of the TIFF header (which in a bare TIFF
+        // file is also the start of the file).
+        let mut bytes = Vec::new();
+        // TIFF header (8 bytes)
+        bytes.extend_from_slice(b"II"); // little-endian
+        bytes.extend_from_slice(&[0x2A, 0x00]); // magic 0x002A
+        bytes.extend_from_slice(&[0x08, 0x00, 0x00, 0x00]); // IFD0 at offset 8
+
+        // IFD0 at offset 8: entry count = 3 (2 bytes)
+        bytes.extend_from_slice(&[0x03, 0x00]);
+
+        // Each entry is 12 bytes: tag(2) type(2) count(4) value_or_offset(4).
+        // Strings longer than 4 bytes live outside the entry and the
+        // last 4 bytes hold the offset to where the string is.
+        //
+        // Make (tag 0x010F, ASCII, "Apple\0" = 6 bytes), string at offset 50
+        bytes.extend_from_slice(&[0x0F, 0x01]); // tag
+        bytes.extend_from_slice(&[0x02, 0x00]); // type ASCII
+        bytes.extend_from_slice(&[0x06, 0x00, 0x00, 0x00]); // count
+        bytes.extend_from_slice(&[0x32, 0x00, 0x00, 0x00]); // offset 50
+
+        // Model (tag 0x0110, ASCII, "Test\0" = 5 bytes), string at offset 56
+        bytes.extend_from_slice(&[0x10, 0x01]);
+        bytes.extend_from_slice(&[0x02, 0x00]);
+        bytes.extend_from_slice(&[0x05, 0x00, 0x00, 0x00]);
+        bytes.extend_from_slice(&[0x38, 0x00, 0x00, 0x00]); // offset 56
+
+        // DateTime (tag 0x0132, ASCII, "2024:03:15 10:00:00\0" = 20 bytes),
+        // string at offset 61
+        bytes.extend_from_slice(&[0x32, 0x01]);
+        bytes.extend_from_slice(&[0x02, 0x00]);
+        bytes.extend_from_slice(&[0x14, 0x00, 0x00, 0x00]);
+        bytes.extend_from_slice(&[0x3D, 0x00, 0x00, 0x00]); // offset 61
+
+        // Next IFD offset = 0 (4 bytes)
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+
+        // String values, in order, starting at offset 50
+        bytes.extend_from_slice(b"Apple\0"); // 6 bytes
+        bytes.extend_from_slice(b"Test\0"); // 5 bytes
+        bytes.extend_from_slice(b"2024:03:15 10:00:00\0"); // 20 bytes
+
+        debug_assert_eq!(bytes.len(), 81, "minimal TIFF fixture must be 81 bytes");
+        bytes
+    }
+
+    #[test]
+    fn scan_extracts_real_exif_make_model_and_date_from_a_minimal_tiff() {
+        let tmp = tempfile::tempdir().unwrap();
+        let photo = tmp.path().join("fixture.tiff");
+        std::fs::write(&photo, minimal_tiff_with_make_model_date()).unwrap();
+
+        let mut out = Vec::new();
+        scan_dir(tmp.path().to_str().unwrap(), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 1, "expected exactly one record, got {:?}", lines);
+
+        let v: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(v["format"], "TIFF");
+        assert_eq!(v["parse_status"], "ok");
+        let exif = &v["exif"];
+        assert_eq!(exif["camera_make"], "Apple", "camera_make: {}", lines[0]);
+        assert_eq!(exif["camera_model"], "Test", "camera_model: {}", lines[0]);
+        assert_eq!(
+            exif["date_taken"], "2024:03:15 10:00:00",
+            "date_taken: {}",
+            lines[0]
+        );
+        assert_eq!(exif["gps_present"], false);
+    }
 }

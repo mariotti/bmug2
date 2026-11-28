@@ -52,14 +52,31 @@ pub fn parse_exif(path: &Path) -> Result<ExifData, ExifParseError> {
         Err(e) => return Err(ExifParseError::Malformed(e.to_string())),
     };
 
+    // Pull the first ASCII string straight out of `Value::Ascii` (per
+    // EXIF spec, ASCII fields are NUL-terminated byte strings; one tag
+    // can hold several but every practical string tag uses one). This
+    // bypasses kamadak-exif's `display_value()`, which quotes strings
+    // AND silently reformats DateTime / DateTimeOriginal differently —
+    // DateTime gets rendered with "-" separators in the date portion
+    // while DateTimeOriginal stays with EXIF's canonical ":". The raw
+    // ASCII path emits "YYYY:MM:DD HH:MM:SS" uniformly (matching what
+    // Takeout sidecars emit via takeout.rs), so every source of
+    // date_taken in the final record uses the SAME format and
+    // chronology aggregation via lexicographic sort stays correct.
     let get_string = |tag: Tag| -> Option<String> {
         let field = exif_data.get_field(tag, In::PRIMARY)?;
-        let raw = field.display_value().to_string();
-        let trimmed = raw.trim().trim_matches('"').to_string();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed)
+        match &field.value {
+            exif::Value::Ascii(strings) => {
+                let s = strings.first()?;
+                let trimmed =
+                    std::str::from_utf8(s).ok()?.trim_end_matches('\0').trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+            _ => None,
         }
     };
 
