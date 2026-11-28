@@ -34,6 +34,20 @@ pub struct PhotoRecord {
 }
 
 pub fn scan_dir<W: Write>(dir: &str, out: &mut W) -> io::Result<()> {
+    for record in scan_dir_to_records(dir) {
+        let json = serde_json::to_string(&record)
+            .expect("PhotoRecord is always JSON-serializable");
+        writeln!(out, "{}", json)?;
+    }
+    Ok(())
+}
+
+/// Walks `dir` recursively and collects one PhotoRecord per photo.
+/// Same filtering and merge semantics as `scan_dir`; returns in-memory
+/// records instead of writing NDJSON. The GUI uses this directly to
+/// avoid a serialize/parse round-trip through stdout.
+pub fn scan_dir_to_records(dir: &str) -> Vec<PhotoRecord> {
+    let mut records = Vec::new();
     for entry in WalkDir::new(dir)
         .follow_links(false)
         .into_iter()
@@ -49,12 +63,9 @@ pub fn scan_dir<W: Write>(dir: &str, out: &mut W) -> io::Result<()> {
         let Ok(meta) = fs::metadata(path) else {
             continue;
         };
-        let record = build_record(path, &format, meta.len());
-        let json = serde_json::to_string(&record)
-            .expect("PhotoRecord is always JSON-serializable");
-        writeln!(out, "{}", json)?;
+        records.push(build_record(path, &format, meta.len()));
     }
-    Ok(())
+    records
 }
 
 fn detect_format(path: &Path) -> Option<String> {
