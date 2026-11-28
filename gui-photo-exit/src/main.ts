@@ -1,23 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-
-type PhotoRecord = {
-  path: string;
-  size_bytes: number;
-  format: string;
-  exif?: {
-    date_taken?: string;
-    camera_make?: string;
-    camera_model?: string;
-    width?: number;
-    height?: number;
-    gps_present: boolean;
-    orientation?: number;
-  };
-  parse_status: "ok" | "no_exif" | "parse_error";
-  takeout_sidecar_present: boolean;
-  error?: string;
-};
+import { aggregate, formatBytes, type PhotoRecord, type Report } from "./report";
 
 type ScanResponse = {
   records: PhotoRecord[];
@@ -30,7 +13,7 @@ export function renderInitial(root: HTMLElement): void {
     <p class="subtitle">Point me at your photo library. I'll tell you what's actually there.</p>
     <button id="pick-dir">Pick a directory</button>
     <div id="status" class="status"></div>
-    <pre id="raw-output" class="raw-output" hidden></pre>
+    <section id="report" class="report" hidden></section>
   `;
 }
 
@@ -49,17 +32,110 @@ function setStatus(el: HTMLElement, text: string, isError = false): void {
   el.className = isError ? "error" : "status";
 }
 
+function escape(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function renderCountList(entries: [string, number][]): string {
+  if (entries.length === 0) return `<p class="empty">(none)</p>`;
+  const rows = entries
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `<li><span class="k">${escape(k)}</span><span class="v">${v}</span></li>`)
+    .join("");
+  return `<ul class="count-list">${rows}</ul>`;
+}
+
+export function renderReport(report: Report, dir: string): string {
+  const fmtEntries = Object.entries(report.byFormat);
+  const camEntries = Object.entries(report.cameras);
+  const parseStatusEntries: [string, number][] = [
+    ["ok", report.byParseStatus.ok],
+    ["no_exif", report.byParseStatus.no_exif],
+    ["parse_error", report.byParseStatus.parse_error],
+  ].filter(([_, v]) => (v as number) > 0) as [string, number][];
+
+  const dateBlock = report.dateRange
+    ? `
+      <p class="range">
+        <span class="k">Earliest:</span> ${escape(report.dateRange.earliest)}<br/>
+        <span class="k">Latest:</span> ${escape(report.dateRange.latest)}
+      </p>
+      <p>${report.dateRange.withDate} with a date-taken, ${report.dateRange.withoutDate} without.</p>`
+    : `<p class="empty">No photo in this library carries a date-taken tag.</p>`;
+
+  const errorBlock =
+    report.parseErrors.length === 0
+      ? `<p class="empty">No parse errors.</p>`
+      : `<ul class="error-list">${report.parseErrors
+          .map(
+            (e) =>
+              `<li><code>${escape(e.path)}</code>${
+                e.error ? ` — ${escape(e.error)}` : ""
+              }</li>`
+          )
+          .join("")}</ul>`;
+
+  return `
+    <h2>Report for <code>${escape(dir)}</code></h2>
+
+    <section class="section overview">
+      <h3>Overview</h3>
+      <p><strong>${report.totalCount}</strong> photo${
+    report.totalCount === 1 ? "" : "s"
+  }, <strong>${formatBytes(report.totalBytes)}</strong> total.</p>
+    </section>
+
+    <section class="section">
+      <h3>Can every photo be read?</h3>
+      ${renderCountList(parseStatusEntries)}
+    </section>
+
+    <section class="section">
+      <h3>Formats</h3>
+      ${renderCountList(fmtEntries)}
+    </section>
+
+    <section class="section">
+      <h3>Cameras</h3>
+      ${renderCountList(camEntries)}
+    </section>
+
+    <section class="section">
+      <h3>Chronology</h3>
+      ${dateBlock}
+    </section>
+
+    <section class="section">
+      <h3>GPS &amp; Takeout</h3>
+      <p>${report.gpsCount} of ${report.totalCount} photo${
+    report.totalCount === 1 ? "" : "s"
+  } ${report.gpsCount === 1 ? "is" : "are"} GPS-tagged.</p>
+      <p>${report.takeoutSidecarCount} ${
+    report.takeoutSidecarCount === 1 ? "has" : "have"
+  } a Google Takeout sidecar.</p>
+    </section>
+
+    <section class="section">
+      <h3>Issues</h3>
+      ${errorBlock}
+    </section>
+  `;
+}
+
 export function wireUp(root: HTMLElement): void {
   const picker = root.querySelector<HTMLButtonElement>("#pick-dir");
   const status = root.querySelector<HTMLElement>("#status");
-  const rawOutput = root.querySelector<HTMLPreElement>("#raw-output");
-  if (!picker || !status || !rawOutput) return;
+  const reportEl = root.querySelector<HTMLElement>("#report");
+  if (!picker || !status || !reportEl) return;
 
   picker.addEventListener("click", async () => {
     picker.disabled = true;
     setStatus(status, "Opening directory picker…");
-    rawOutput.hidden = true;
-    rawOutput.textContent = "";
+    reportEl.hidden = true;
+    reportEl.innerHTML = "";
     try {
       const dir = await pickDirectory();
       if (!dir) {
@@ -68,12 +144,13 @@ export function wireUp(root: HTMLElement): void {
       }
       setStatus(status, `Scanning ${dir} …`);
       const response = await runScan(dir);
+      const report = aggregate(response.records);
       setStatus(
         status,
-        `Scanned ${response.total} photo${response.total === 1 ? "" : "s"} in ${dir}.`
+        `Scanned ${response.total} photo${response.total === 1 ? "" : "s"}.`
       );
-      rawOutput.hidden = false;
-      rawOutput.textContent = JSON.stringify(response.records, null, 2);
+      reportEl.innerHTML = renderReport(report, dir);
+      reportEl.hidden = false;
     } catch (e) {
       setStatus(status, `Scan failed: ${e}`, true);
     } finally {
