@@ -107,6 +107,31 @@ button:disabled {
   margin: 0.25rem 0;
 }
 
+.verdict {
+  padding: 0.4rem 0.7rem;
+  border-radius: 4px;
+  font-size: 0.95em;
+  margin-bottom: 0.5rem !important;
+}
+
+.verdict-good {
+  background: #e8f5e8;
+  color: #1a5c1a;
+  border-left: 3px solid #4caf50;
+}
+
+.verdict-warn {
+  background: #fff5e6;
+  color: #8a5a00;
+  border-left: 3px solid #f0a000;
+}
+
+.verdict-neutral {
+  background: #f0f2f5;
+  color: #444;
+  border-left: 3px solid #999;
+}
+
 .count-list {
   list-style: none;
   padding: 0;

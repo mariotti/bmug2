@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { aggregate, formatBytes, type PhotoRecord, type Report } from "./report";
 import { toReportJson, toRecordsCsv } from "./export";
+import { computeVerdicts, type Tone } from "./verdicts";
 
 type ScanResponse = {
   records: PhotoRecord[];
@@ -58,7 +59,13 @@ function renderCountList(entries: [string, number][]): string {
   return `<ul class="count-list">${rows}</ul>`;
 }
 
+function renderVerdict(v: { text: string; tone: Tone }): string {
+  if (!v.text) return "";
+  return `<p class="verdict verdict-${v.tone}">${escape(v.text)}</p>`;
+}
+
 export function renderReport(report: Report, dir: string): string {
+  const verdicts = computeVerdicts(report);
   const fmtEntries = Object.entries(report.byFormat);
   const camEntries = Object.entries(report.cameras);
   const parseStatusEntries: [string, number][] = [
@@ -102,30 +109,36 @@ export function renderReport(report: Report, dir: string): string {
       <p><strong>${report.totalCount}</strong> photo${
     report.totalCount === 1 ? "" : "s"
   }, <strong>${formatBytes(report.totalBytes)}</strong> total.</p>
+      ${renderVerdict(verdicts.overview)}
     </section>
 
     <section class="section">
       <h3>Can every photo be read?</h3>
+      ${renderVerdict(verdicts.parseStatus)}
       ${renderCountList(parseStatusEntries)}
     </section>
 
     <section class="section">
       <h3>Formats</h3>
+      ${renderVerdict(verdicts.formats)}
       ${renderCountList(fmtEntries)}
     </section>
 
     <section class="section">
       <h3>Cameras</h3>
+      ${renderVerdict(verdicts.cameras)}
       ${renderCountList(camEntries)}
     </section>
 
     <section class="section">
       <h3>Chronology</h3>
+      ${renderVerdict(verdicts.chronology)}
       ${dateBlock}
     </section>
 
     <section class="section">
       <h3>GPS &amp; Takeout</h3>
+      ${renderVerdict(verdicts.gpsTakeout)}
       <p>${report.gpsCount} of ${report.totalCount} photo${
     report.totalCount === 1 ? "" : "s"
   } ${report.gpsCount === 1 ? "is" : "are"} GPS-tagged.</p>
@@ -136,6 +149,7 @@ export function renderReport(report: Report, dir: string): string {
 
     <section class="section">
       <h3>Issues</h3>
+      ${renderVerdict(verdicts.issues)}
       ${errorBlock}
     </section>
   `;
