@@ -113,6 +113,16 @@ export function renderReport(report: Report, dir: string): string {
     </section>
 
     <section class="section">
+      <h3>Originals vs derivatives</h3>
+      ${renderVerdict(verdicts.classification)}
+      ${renderCountList(
+        (["original", "derivative", "screenshot", "unknown"] as const)
+          .map((k) => [k, report.byClass[k]] as [string, number])
+          .filter(([, n]) => n > 0)
+      )}
+    </section>
+
+    <section class="section">
       <h3>Can every photo be read?</h3>
       ${renderVerdict(verdicts.parseStatus)}
       ${renderCountList(parseStatusEntries)}

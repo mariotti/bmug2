@@ -17,6 +17,7 @@ export type Tone = "good" | "warn" | "neutral";
 
 export type Verdicts = {
   overview: { text: string; tone: Tone };
+  classification: { text: string; tone: Tone };
   parseStatus: { text: string; tone: Tone };
   formats: { text: string; tone: Tone };
   cameras: { text: string; tone: Tone };
@@ -28,6 +29,7 @@ export type Verdicts = {
 export function computeVerdicts(report: Report): Verdicts {
   return {
     overview: overviewVerdict(report),
+    classification: classificationVerdict(report),
     parseStatus: parseStatusVerdict(report),
     formats: formatsVerdict(report),
     cameras: camerasVerdict(report),
@@ -51,6 +53,40 @@ function overviewVerdict(r: Report): { text: string; tone: Tone } {
     : r.totalCount < 100_000 ? "heavy"
     : "huge archive";
   return { text: `Library size: ${tier}.`, tone: "neutral" };
+}
+
+function classificationVerdict(r: Report): { text: string; tone: Tone } {
+  if (r.totalCount === 0) return { text: "", tone: "neutral" };
+  const { original, derivative, screenshot, unknown } = r.byClass;
+  const originalPct = (original / r.totalCount) * 100;
+  const derivPct = (derivative / r.totalCount) * 100;
+
+  // The migration-confidence question: "do I actually have my
+  // originals?" If the library is mostly originals, that's the
+  // signal they want. If it's mostly derivatives, they've already
+  // lost full-fidelity captures somewhere upstream.
+  if (originalPct >= 80) {
+    return {
+      text: `${Math.round(originalPct)}% are originals — this looks like a library of first-hand captures.`,
+      tone: "good",
+    };
+  }
+  if (originalPct >= 40) {
+    return {
+      text: `${Math.round(originalPct)}% originals, ${Math.round(derivPct)}% derivatives. Some capture metadata was stripped along the way.`,
+      tone: "neutral",
+    };
+  }
+  if (original === 0 && derivative + screenshot > 0) {
+    return {
+      text: `No originals in the library — everything is derivatives or screenshots. Either the originals live elsewhere or they went through a lossy export.`,
+      tone: "warn",
+    };
+  }
+  const parts: string[] = [`Mostly derivatives (${Math.round(derivPct)}%) — originals may be elsewhere.`];
+  if (screenshot > 0) parts.push(`${screenshot} screenshot${screenshot === 1 ? "" : "s"}.`);
+  if (unknown > 0) parts.push(`${unknown} unclassifiable.`);
+  return { text: parts.join(" "), tone: "warn" };
 }
 
 function parseStatusVerdict(r: Report): { text: string; tone: Tone } {
