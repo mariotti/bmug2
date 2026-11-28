@@ -3754,10 +3754,10 @@ testPhotoScanResolvesViaEnvVar() {
 testPhotoReportAggregatesFormatsAndParseStatus() {
     tdir=`photo_mktmp`
     fake="${tdir}/fake-bmug2-exif-scan"
-    body='{"path":"/a.jpg","size_bytes":100,"format":"JPEG","exif":{"camera_make":"Apple","date_taken":"2024:03:15 10:00:00","gps_present":true},"parse_status":"ok"}
-{"path":"/b.heic","size_bytes":200,"format":"HEIC","exif":{"camera_make":"Apple","date_taken":"2024:01:01 08:00:00","gps_present":false},"parse_status":"ok"}
-{"path":"/c.jpg","size_bytes":50,"format":"JPEG","parse_status":"no_exif"}
-{"path":"/d.png","size_bytes":10,"format":"PNG","parse_status":"parse_error"}'
+    body='{"path":"/a.jpg","size_bytes":100,"format":"JPEG","exif":{"camera_make":"Apple","date_taken":"2024:03:15 10:00:00","gps_present":true},"parse_status":"ok","takeout_sidecar_present":false}
+{"path":"/b.heic","size_bytes":200,"format":"HEIC","exif":{"camera_make":"Apple","date_taken":"2024:01:01 08:00:00","gps_present":false},"parse_status":"ok","takeout_sidecar_present":true}
+{"path":"/c.jpg","size_bytes":50,"format":"JPEG","parse_status":"no_exif","takeout_sidecar_present":true}
+{"path":"/d.png","size_bytes":10,"format":"PNG","parse_status":"parse_error","takeout_sidecar_present":false}'
     photo_write_fake_bin "${fake}" "${body}"
     out=`BMUG2_EXIF_SCAN_BIN="${fake}" "${BMU_BIN_SRC}/backmeup.photo-report.sh" /ignored`
     rc=$?
@@ -3772,6 +3772,7 @@ testPhotoReportAggregatesFormatsAndParseStatus() {
     echo "${out}" | grep -q '"PNG":1' || fail "by_format.PNG: ${out}"
     echo "${out}" | grep -q '"Apple":2' || fail "cameras.Apple: ${out}"
     echo "${out}" | grep -q '"gps_count":1' || fail "gps_count: ${out}"
+    echo "${out}" | grep -q '"takeout_sidecar_count":2' || fail "takeout_sidecar_count: ${out}"
     echo "${out}" | grep -q '"earliest":"2024:01:01 08:00:00"' || fail "date_range.earliest: ${out}"
     echo "${out}" | grep -q '"latest":"2024:03:15 10:00:00"' || fail "date_range.latest: ${out}"
     echo "${out}" | grep -q '"with_date":2' || fail "date_range.with_date: ${out}"

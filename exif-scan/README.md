@@ -37,7 +37,8 @@ Supported extensions (case-insensitive):
     "gps_present": true,
     "orientation": 6
   },
-  "parse_status": "ok"
+  "parse_status": "ok",
+  "takeout_sidecar_present": false
 }
 ```
 
@@ -45,6 +46,20 @@ Fields in `exif` are all optional (`None`-valued fields are omitted).
 `gps_present` is a boolean — Phase 1 does not surface coordinates
 themselves, only that a GPS tag is present. `parse_status` is one of
 `ok`, `no_exif`, or `parse_error`.
+
+## Google Takeout sidecars
+
+If a sidecar JSON exists next to a photo (`<name>.<ext>.json` or
+`<name>.<ext>.supplemental-metadata.json`), `takeout_sidecar_present`
+is set to `true`. The sidecar's `photoTakenTime.timestamp` and
+`geoData` fill in `date_taken` and `gps_present` only when the file's
+own EXIF didn't provide them — EXIF always wins. `parse_status` is
+not influenced by sidecar presence; it still reflects the state of
+the file's own EXIF segment.
+
+This matters because Google Photos exports often strip EXIF from the
+file itself and relocate the useful metadata into the sidecar; without
+reading it, a scan would wrongly report "no date" on real libraries.
 
 ## Build
 

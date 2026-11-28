@@ -18,6 +18,11 @@ kamadak-exif = "0.6"
 walkdir = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Google Takeout sidecar's photoTakenTime.timestamp is a unix epoch
+# string; we format it as "YYYY:MM:DD HH:MM:SS" to match kamadak-
+# exif's DateTimeOriginal shape. `time` is lighter than chrono for
+# this one use.
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 
 [dev-dependencies]
 tempfile = "3"
