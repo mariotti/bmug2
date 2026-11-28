@@ -1,0 +1,135 @@
+name: photo-exit-release
+
+# Builds installer bundles for the photo-exit GUI whenever a photo-exit-v*
+# tag is pushed. Separate tag space from bmug2's own v* tags (which fire
+# gui-release.yml) so the two products can version independently — see
+# docs/PROJECT_photo-exit.md decision #5. Artifacts are exposed as
+# downloadable workflow outputs; attach to the matching GitHub Release
+# by hand once both exist:
+#   gh run download <run-id> --dir /tmp/photo-exit-release-X.Y.Z
+#   gh release upload photo-exit-vX.Y.Z /tmp/photo-exit-release-X.Y.Z/**/*.{dmg,AppImage,deb,rpm}
+#
+# Artifacts:
+#   - .dmg       macOS (arm64 — Apple Silicon)
+#   - .deb       Debian/Ubuntu x86_64 + aarch64
+#   - .AppImage  distro-agnostic Linux x86_64 + aarch64
+#   - .rpm       Fedora/RHEL/CentOS Stream/Rocky/Alma x86_64 + aarch64
+#                (GPG-signed; reuses the same signing key + checksig flow
+#                 as gui-release.yml so users verify with the same
+#                 docs/bmug2-releases.asc).
+#
+# This workflow is structurally identical to gui-release.yml. If you need
+# to change signing / runner pins / Tauri build invariants here, change
+# both (the two files intentionally stay in lock-step; a divergence would
+# be a tiny but confusing split-brain between the two Tauri apps).
+#
+# Signing / notarization caveats are the same as gui-release.yml's:
+# ad-hoc macOS signing (no Developer ID / notarization), GPG-signed RPMs,
+# unsigned .deb / .AppImage.
+
+on:
+  push:
+    tags:
+      - "photo-exit-v*"
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - name: Install frontend dependencies
+        working-directory: gui-photo-exit
+        run: npm ci
+      - name: Build Tauri bundles
+        working-directory: gui-photo-exit
+        run: npm run tauri build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: photo-exit-macos-bundle
+          path: gui-photo-exit/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  build-linux:
+    # Same ubuntu-24.04 pin as gui-release.yml — the Sign RPM step below
+    # uses macro expansion that stopped working on rpm 4.19 (which ships
+    # with ubuntu-26.04). Keep both arches on 24.04 until the macro is
+    # rewritten to the positional-args convention.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
+            librsvg2-dev patchelf build-essential curl wget file libssl-dev libgtk-3-dev \
+            rpm
+      - name: Install frontend dependencies
+        working-directory: gui-photo-exit
+        run: npm ci
+      - name: Build Tauri bundles
+        working-directory: gui-photo-exit
+        run: npm run tauri build
+      - name: Import GPG signing key
+        uses: crazy-max/ghaction-import-gpg@v7
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+      - name: Sign RPM
+        env:
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        # Same signing invariant as gui-release.yml. See its Sign RPM
+        # comment for the rationale (loopback pinentry wrapper, the
+        # %{__signature_filename} rpm-4.19 lock-in, the dual-sudo trust-db
+        # import). docs/bmug2-releases.asc is shared across both products.
+        run: |
+          mkdir -p "$HOME/.gpg-wrapper"
+          cat > "$HOME/.gpg-wrapper/gpg-sign-wrapper" <<'WRAPPER'
+          #!/bin/bash
+          exec gpg --batch --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" "$@"
+          WRAPPER
+          chmod +x "$HOME/.gpg-wrapper/gpg-sign-wrapper"
+          cat > "$HOME/.rpmmacros" <<MACROS
+          %_signature gpg
+          %_gpg_name ${GPG_KEY_ID}
+          %__gpg_sign_cmd $HOME/.gpg-wrapper/gpg-sign-wrapper --no-armor --no-secmem-warning -u "%{_gpg_name}" -sbo %{__signature_filename} %{__plaintext_filename}
+          MACROS
+          shopt -s nullglob
+          rpms=(gui-photo-exit/src-tauri/target/release/bundle/rpm/*.rpm)
+          if [ ${#rpms[@]} -eq 0 ]; then
+            echo "No RPMs found to sign - did the Tauri build skip the rpm bundle target?" >&2
+            exit 1
+          fi
+          for rpm in "${rpms[@]}"; do
+            echo "Signing $rpm"
+            rpm --addsign "$rpm"
+          done
+          sudo rpm --import docs/bmug2-releases.asc
+          for rpm in "${rpms[@]}"; do
+            sudo rpm --checksig "$rpm"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: photo-exit-linux-${{ matrix.arch }}-bundles
+          path: |
+            gui-photo-exit/src-tauri/target/release/bundle/appimage/*.AppImage
+            gui-photo-exit/src-tauri/target/release/bundle/deb/*.deb
+            gui-photo-exit/src-tauri/target/release/bundle/rpm/*.rpm
+          if-no-files-found: error

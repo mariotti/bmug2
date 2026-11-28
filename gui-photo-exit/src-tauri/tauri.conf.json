@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "bmug2 photo-exit",
+  "productName": "bmug2-photo-exit",
   "version": "0.1.0",
   "identifier": "io.github.mariotti.bmug2-photo-exit",
   "build": {
