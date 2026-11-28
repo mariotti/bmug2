@@ -6,6 +6,7 @@ const base = (overrides: Partial<PhotoRecord>): PhotoRecord => ({
   path: "/x.jpg",
   size_bytes: 100,
   format: "JPEG",
+  class: "derivative",
   parse_status: "ok",
   takeout_sidecar_present: false,
   ...overrides,

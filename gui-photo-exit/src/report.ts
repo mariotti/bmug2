@@ -3,10 +3,13 @@
 // five questions from docs/PROJECT_photo-exit.md. Pure function —
 // no DOM, trivially unit-testable.
 
+export type PhotoClass = "original" | "derivative" | "screenshot" | "unknown";
+
 export type PhotoRecord = {
   path: string;
   size_bytes: number;
   format: string;
+  class: PhotoClass;
   exif?: {
     date_taken?: string;
     camera_make?: string;
@@ -25,6 +28,7 @@ export type Report = {
   totalCount: number;
   totalBytes: number;
   byParseStatus: { ok: number; no_exif: number; parse_error: number };
+  byClass: Record<PhotoClass, number>;
   byFormat: Record<string, number>;
   cameras: Record<string, number>;
   dateRange: {
@@ -40,6 +44,12 @@ export type Report = {
 
 export function aggregate(records: PhotoRecord[]): Report {
   const byParseStatus = { ok: 0, no_exif: 0, parse_error: 0 };
+  const byClass: Record<PhotoClass, number> = {
+    original: 0,
+    derivative: 0,
+    screenshot: 0,
+    unknown: 0,
+  };
   const byFormat: Record<string, number> = {};
   const cameras: Record<string, number> = {};
   const parseErrors: { path: string; error?: string }[] = [];
@@ -53,6 +63,10 @@ export function aggregate(records: PhotoRecord[]): Report {
   for (const r of records) {
     totalBytes += r.size_bytes;
     byParseStatus[r.parse_status]++;
+    // Defensive on `class`: older scanner outputs (pre-#PR_B) didn't
+    // emit the field. Fall back to "unknown" so a stale backend
+    // doesn't crash the renderer.
+    byClass[r.class ?? "unknown"]++;
     byFormat[r.format] = (byFormat[r.format] ?? 0) + 1;
     if (r.exif?.camera_make) {
       cameras[r.exif.camera_make] = (cameras[r.exif.camera_make] ?? 0) + 1;
@@ -77,6 +91,7 @@ export function aggregate(records: PhotoRecord[]): Report {
     totalCount: records.length,
     totalBytes,
     byParseStatus,
+    byClass,
     byFormat,
     cameras,
     dateRange:

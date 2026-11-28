@@ -22,6 +22,12 @@
 #   cameras           - {"Apple": N, ...} by camera_make
 #   date_range        - {earliest, latest, with_date, without_date}
 #                       or null if nothing was dated
+#   by_class          - {original, derivative, screenshot, unknown}
+#                       Phase 2 classifier output (originals: have EXIF
+#                       camera_make; screenshots: PNG without camera or
+#                       filename like "Screen Shot ..."; derivatives:
+#                       EXIF stripped; unknown: parse_error). See
+#                       exif-scan/src/classify.rs for the policy.
 #   gps_count         - number of records with gps_present=true
 #   takeout_sidecar_count - number of records where a Google Takeout
 #                       sidecar (.json or .supplemental-metadata.json)
@@ -58,6 +64,7 @@ BEGIN {
     ok = 0; no_exif = 0; parse_err = 0; gps = 0; takeout = 0
     with_date = 0; min_date = ""; max_date = ""
     fmt_count = 0; cam_count = 0; err_count = 0
+    cls_original = 0; cls_derivative = 0; cls_screenshot = 0; cls_unknown = 0
 }
 /^[[:space:]]*$/ { next }
 {
@@ -80,6 +87,10 @@ BEGIN {
     }
     if (index($0, "\"gps_present\":true")) gps++
     if (index($0, "\"takeout_sidecar_present\":true")) takeout++
+    if (index($0, "\"class\":\"original\"")) cls_original++
+    else if (index($0, "\"class\":\"derivative\"")) cls_derivative++
+    else if (index($0, "\"class\":\"screenshot\"")) cls_screenshot++
+    else if (index($0, "\"class\":\"unknown\"")) cls_unknown++
     if (match($0, /"date_taken":"[^"]+"/)) {
         d = substr($0, RSTART+14, RLENGTH-15)
         with_date++
@@ -111,6 +122,8 @@ END {
     } else {
         printf "\"date_range\":null,"
     }
+    printf "\"by_class\":{\"original\":%d,\"derivative\":%d,\"screenshot\":%d,\"unknown\":%d},",
+        cls_original, cls_derivative, cls_screenshot, cls_unknown
     printf "\"gps_count\":%d,", gps
     printf "\"takeout_sidecar_count\":%d,", takeout
     printf "\"parse_errors\":["

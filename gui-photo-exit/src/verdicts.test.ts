@@ -6,6 +6,7 @@ const base = (overrides: Partial<PhotoRecord>): PhotoRecord => ({
   path: "/x.jpg",
   size_bytes: 100,
   format: "JPEG",
+  class: "derivative",
   parse_status: "ok",
   takeout_sidecar_present: false,
   ...overrides,
@@ -159,6 +160,53 @@ describe("gpsTakeout verdict", () => {
       base({}),
     ]));
     expect(v.gpsTakeout.text).toMatch(/Google Takeout export/);
+  });
+});
+
+describe("classification verdict", () => {
+  it("is 'good' when 80%+ are originals", () => {
+    const records: PhotoRecord[] = [];
+    for (let i = 0; i < 9; i++) records.push(base({ class: "original" }));
+    records.push(base({ class: "derivative" }));
+    const v = computeVerdicts(aggregate(records));
+    expect(v.classification.tone).toBe("good");
+    expect(v.classification.text).toMatch(/90% are originals/);
+  });
+
+  it("is 'neutral' for a mixed library (40-80% originals)", () => {
+    const records: PhotoRecord[] = [];
+    for (let i = 0; i < 6; i++) records.push(base({ class: "original" }));
+    for (let i = 0; i < 4; i++) records.push(base({ class: "derivative" }));
+    const v = computeVerdicts(aggregate(records));
+    expect(v.classification.tone).toBe("neutral");
+    expect(v.classification.text).toMatch(/60% originals, 40% derivatives/);
+  });
+
+  it("is 'warn' when there are NO originals in the library", () => {
+    const v = computeVerdicts(aggregate([
+      base({ class: "derivative" }),
+      base({ class: "screenshot" }),
+    ]));
+    expect(v.classification.tone).toBe("warn");
+    expect(v.classification.text).toMatch(/No originals/);
+  });
+
+  it("is 'warn' for a mostly-derivatives library and names screenshots + unknowns", () => {
+    const records: PhotoRecord[] = [];
+    for (let i = 0; i < 2; i++) records.push(base({ class: "original" }));
+    for (let i = 0; i < 6; i++) records.push(base({ class: "derivative" }));
+    records.push(base({ class: "screenshot" }));
+    records.push(base({ class: "unknown" }));
+    const v = computeVerdicts(aggregate(records));
+    expect(v.classification.tone).toBe("warn");
+    expect(v.classification.text).toMatch(/Mostly derivatives/);
+    expect(v.classification.text).toMatch(/1 screenshot/);
+    expect(v.classification.text).toMatch(/1 unclassifiable/);
+  });
+
+  it("returns an empty verdict for an empty library (overview handles that)", () => {
+    const v = computeVerdicts(aggregate([]));
+    expect(v.classification.text).toBe("");
   });
 });
 

@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::Serialize;
 use walkdir::WalkDir;
 
+use crate::classify::{classify, PhotoClass};
 use crate::exif::{parse_exif, ExifData, ExifParseError};
 use crate::takeout::{read_sidecar, SidecarData};
 
@@ -21,6 +22,10 @@ pub struct PhotoRecord {
     pub path: String,
     pub size_bytes: u64,
     pub format: String,
+    /// Phase 2 classifier output: original / derivative / screenshot /
+    /// unknown. Always present (not Option) so downstream aggregators
+    /// can bucket every record unconditionally.
+    pub class: PhotoClass,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exif: Option<ExifData>,
     pub parse_status: ParseStatus,
@@ -93,10 +98,14 @@ fn build_record(path: &Path, format: &str, size: u64) -> PhotoRecord {
         exif = Some(merge_sidecar_into_exif(exif, data));
     }
 
+    let path_str = path.to_string_lossy().into_owned();
+    let class = classify(&exif, format, &path_str, &status);
+
     PhotoRecord {
-        path: path.to_string_lossy().into_owned(),
+        path: path_str,
         size_bytes: size,
         format: format.to_string(),
+        class,
         exif,
         parse_status: status,
         takeout_sidecar_present: sidecar_present,
@@ -352,6 +361,21 @@ mod tests {
     }
 
     #[test]
+    fn scan_record_carries_class_field_set_by_classifier() {
+        let dir = tempfile::tempdir().unwrap();
+        // Garbage bytes under a PNG extension -> parse_error at
+        // file level, but the classifier short-circuits
+        // ParseError to Unknown before checking format.
+        std::fs::write(dir.path().join("Screen Shot 2024.png"), b"not a png").unwrap();
+        let mut out = Vec::new();
+        scan_dir(dir.path().to_str().unwrap(), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let v: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(v["parse_status"], "parse_error");
+        assert_eq!(v["class"], "unknown", "parse errors must classify as unknown");
+    }
+
+    #[test]
     fn scan_extracts_real_exif_make_model_and_date_from_a_minimal_tiff() {
         let tmp = tempfile::tempdir().unwrap();
         let photo = tmp.path().join("fixture.tiff");
@@ -375,5 +399,7 @@ mod tests {
             lines[0]
         );
         assert_eq!(exif["gps_present"], false);
+        // Full EXIF with camera_make -> Original classification
+        assert_eq!(v["class"], "original");
     }
 }
