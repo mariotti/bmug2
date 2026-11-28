@@ -23,6 +23,10 @@
 #   date_range        - {earliest, latest, with_date, without_date}
 #                       or null if nothing was dated
 #   gps_count         - number of records with gps_present=true
+#   takeout_sidecar_count - number of records where a Google Takeout
+#                       sidecar (.json or .supplemental-metadata.json)
+#                       was found next to the photo. Signal: the library
+#                       came from a Google Photos export.
 #   parse_errors      - array of paths that failed to parse
 #
 # This script never writes to disk and never follows symlinks beyond
@@ -51,7 +55,7 @@ fi
 "${MY_PATH}/backmeup.photo-scan.sh" "$1" | awk '
 BEGIN {
     total_count = 0; total_bytes = 0
-    ok = 0; no_exif = 0; parse_err = 0; gps = 0
+    ok = 0; no_exif = 0; parse_err = 0; gps = 0; takeout = 0
     with_date = 0; min_date = ""; max_date = ""
     fmt_count = 0; cam_count = 0; err_count = 0
 }
@@ -75,6 +79,7 @@ BEGIN {
         fmts[f]++
     }
     if (index($0, "\"gps_present\":true")) gps++
+    if (index($0, "\"takeout_sidecar_present\":true")) takeout++
     if (match($0, /"date_taken":"[^"]+"/)) {
         d = substr($0, RSTART+14, RLENGTH-15)
         with_date++
@@ -107,6 +112,7 @@ END {
         printf "\"date_range\":null,"
     }
     printf "\"gps_count\":%d,", gps
+    printf "\"takeout_sidecar_count\":%d,", takeout
     printf "\"parse_errors\":["
     sep = ""
     for (i = 1; i <= err_count; i++) { printf "%s\"%s\"", sep, json_escape(err_paths[i]); sep = "," }

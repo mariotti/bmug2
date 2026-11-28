@@ -6,6 +6,7 @@ use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::exif::{parse_exif, ExifData, ExifParseError};
+use crate::takeout::{read_sidecar, SidecarData};
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +24,11 @@ pub struct PhotoRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exif: Option<ExifData>,
     pub parse_status: ParseStatus,
+    /// Always present (unlike other optional fields) so downstream
+    /// aggregators can count "from-Takeout-export" photos without a
+    /// conditional. True when a sidecar file was found next to this
+    /// photo — regardless of whether its contents were useful.
+    pub takeout_sidecar_present: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -64,19 +70,44 @@ fn detect_format(path: &Path) -> Option<String> {
 }
 
 fn build_record(path: &Path, format: &str, size: u64) -> PhotoRecord {
-    let (exif, status, error) = match parse_exif(path) {
+    let (mut exif, status, error) = match parse_exif(path) {
         Ok(data) => (Some(data), ParseStatus::Ok, None),
         Err(ExifParseError::NotFound) => (None, ParseStatus::NoExif, None),
         Err(e) => (None, ParseStatus::ParseError, Some(e.to_string())),
     };
+
+    let sidecar = read_sidecar(path);
+    let sidecar_present = sidecar.is_some();
+    if let Some(data) = sidecar {
+        exif = Some(merge_sidecar_into_exif(exif, data));
+    }
+
     PhotoRecord {
         path: path.to_string_lossy().into_owned(),
         size_bytes: size,
         format: format.to_string(),
         exif,
         parse_status: status,
+        takeout_sidecar_present: sidecar_present,
         error,
     }
+}
+
+/// Merge policy: EXIF wins. The sidecar only fills fields EXIF didn't
+/// provide. GPS is OR'd — a sidecar reporting GPS counts even if the
+/// EXIF side didn't. `parse_status` is NOT modified by sidecar presence:
+/// it reflects the state of the file's own EXIF segment. The aggregator
+/// gets a separate `takeout_sidecar_present` boolean to count "would be
+/// unreadable without the sidecar" cases independently.
+fn merge_sidecar_into_exif(exif: Option<ExifData>, sidecar: SidecarData) -> ExifData {
+    let mut merged = exif.unwrap_or_default();
+    if merged.date_taken.is_none() {
+        merged.date_taken = sidecar.date_taken;
+    }
+    if sidecar.gps_present {
+        merged.gps_present = true;
+    }
+    merged
 }
 
 #[cfg(test)]
@@ -191,5 +222,60 @@ mod tests {
         let mut out = Vec::new();
         scan_dir("/definitely/not/a/real/path/anywhere", &mut out).unwrap();
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn build_record_merges_sidecar_when_exif_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("IMG_0001.jpg");
+        std::fs::write(&photo, b"not a real jpeg either").unwrap();
+        std::fs::write(
+            dir.path().join("IMG_0001.jpg.json"),
+            br#"{"photoTakenTime":{"timestamp":"1700000000"},"geoData":{"latitude":45.0,"longitude":9.0}}"#,
+        )
+        .unwrap();
+
+        let record = build_record(&photo, "JPEG", 23);
+        assert!(record.takeout_sidecar_present);
+        // parse_status reflects the FILE'S exif, not the sidecar; garbage
+        // bytes still mean parse_error at the file level.
+        assert_eq!(record.parse_status, ParseStatus::ParseError);
+        // But the sidecar's data still landed in the exif struct
+        let exif = record.exif.expect("sidecar should have populated exif");
+        assert_eq!(exif.date_taken.as_deref(), Some("2023:11:14 22:13:20"));
+        assert!(exif.gps_present);
+    }
+
+    #[test]
+    fn scan_dir_does_not_emit_sidecar_json_files_as_photos() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("IMG_0001.jpg"), b"fake").unwrap();
+        std::fs::write(
+            tmp.path().join("IMG_0001.jpg.json"),
+            br#"{"photoTakenTime":{"timestamp":"1700000000"}}"#,
+        )
+        .unwrap();
+
+        let mut out = Vec::new();
+        scan_dir(tmp.path().to_str().unwrap(), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        // Exactly one record — the photo. The .json file has extension
+        // "json", not a photo extension, so detect_format filters it out.
+        assert_eq!(lines.len(), 1);
+        let v: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert!(v["path"].as_str().unwrap().ends_with("IMG_0001.jpg"));
+        assert_eq!(v["takeout_sidecar_present"], true);
+    }
+
+    #[test]
+    fn scan_dir_sets_sidecar_present_false_when_no_sidecar() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("plain.jpg"), b"fake").unwrap();
+        let mut out = Vec::new();
+        scan_dir(tmp.path().to_str().unwrap(), &mut out).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(String::from_utf8(out).unwrap().trim_end()).unwrap();
+        assert_eq!(v["takeout_sidecar_present"], false);
     }
 }
