@@ -1,11 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { aggregate, formatBytes, type PhotoRecord, type Report } from "./report";
+import { toReportJson, toRecordsCsv } from "./export";
 
 type ScanResponse = {
   records: PhotoRecord[];
   total: number;
 };
+
+/// Last scan's inputs, retained so the export buttons can regenerate
+/// the chosen format on demand. Kept module-scoped; one window, one
+/// active report at a time.
+let lastScan: {
+  records: PhotoRecord[];
+  report: Report;
+  dir: string;
+} | null = null;
 
 export function renderInitial(root: HTMLElement): void {
   root.innerHTML = `
@@ -81,6 +91,12 @@ export function renderReport(report: Report, dir: string): string {
   return `
     <h2>Report for <code>${escape(dir)}</code></h2>
 
+    <div class="export-row">
+      <button id="export-json" type="button">Save report (JSON)</button>
+      <button id="export-csv" type="button">Save photos (CSV)</button>
+      <span id="export-status" class="status"></span>
+    </div>
+
     <section class="section overview">
       <h3>Overview</h3>
       <p><strong>${report.totalCount}</strong> photo${
@@ -125,6 +141,44 @@ export function renderReport(report: Report, dir: string): string {
   `;
 }
 
+async function handleExport(
+  format: "json" | "csv",
+  statusEl: HTMLElement
+): Promise<void> {
+  if (!lastScan) return; // defensive; button only exists after a scan
+  const defaultName =
+    format === "json" ? "photo-exit-report.json" : "photo-exit-photos.csv";
+  const filter =
+    format === "json"
+      ? { name: "JSON", extensions: ["json"] }
+      : { name: "CSV", extensions: ["csv"] };
+  setStatus(statusEl, "");
+  const path = await save({ defaultPath: defaultName, filters: [filter] });
+  if (!path) {
+    setStatus(statusEl, "Cancelled.");
+    return;
+  }
+  const content =
+    format === "json"
+      ? toReportJson(lastScan.report, lastScan.records, lastScan.dir)
+      : toRecordsCsv(lastScan.records);
+  try {
+    await invoke("export_file", { path, content });
+    setStatus(statusEl, `Saved to ${path}.`);
+  } catch (e) {
+    setStatus(statusEl, `Save failed: ${e}`, true);
+  }
+}
+
+function wireExportButtons(reportEl: HTMLElement): void {
+  const jsonBtn = reportEl.querySelector<HTMLButtonElement>("#export-json");
+  const csvBtn = reportEl.querySelector<HTMLButtonElement>("#export-csv");
+  const exportStatus = reportEl.querySelector<HTMLElement>("#export-status");
+  if (!jsonBtn || !csvBtn || !exportStatus) return;
+  jsonBtn.addEventListener("click", () => handleExport("json", exportStatus));
+  csvBtn.addEventListener("click", () => handleExport("csv", exportStatus));
+}
+
 export function wireUp(root: HTMLElement): void {
   const picker = root.querySelector<HTMLButtonElement>("#pick-dir");
   const status = root.querySelector<HTMLElement>("#status");
@@ -136,6 +190,7 @@ export function wireUp(root: HTMLElement): void {
     setStatus(status, "Opening directory picker…");
     reportEl.hidden = true;
     reportEl.innerHTML = "";
+    lastScan = null;
     try {
       const dir = await pickDirectory();
       if (!dir) {
@@ -145,12 +200,14 @@ export function wireUp(root: HTMLElement): void {
       setStatus(status, `Scanning ${dir} …`);
       const response = await runScan(dir);
       const report = aggregate(response.records);
+      lastScan = { records: response.records, report, dir };
       setStatus(
         status,
         `Scanned ${response.total} photo${response.total === 1 ? "" : "s"}.`
       );
       reportEl.innerHTML = renderReport(report, dir);
       reportEl.hidden = false;
+      wireExportButtons(reportEl);
     } catch (e) {
       setStatus(status, `Scan failed: ${e}`, true);
     } finally {

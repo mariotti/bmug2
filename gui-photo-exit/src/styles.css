@@ -71,6 +71,26 @@ button:disabled {
   margin-top: 0.5rem;
 }
 
+.export-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+
+.export-row button {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.9em;
+}
+
+.export-row #export-status {
+  margin-top: 0;
+  color: #555;
+  font-size: 0.9em;
+}
+
 .report code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.95em;

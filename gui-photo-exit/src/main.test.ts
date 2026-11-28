@@ -5,10 +5,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn(),
+  save: vi.fn(),
 }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { renderInitial, renderReport, wireUp } from "./main";
 import { aggregate, type PhotoRecord } from "./report";
 
@@ -155,6 +156,7 @@ describe("wireUp", () => {
     wireUp(root);
     vi.mocked(invoke).mockReset();
     vi.mocked(open).mockReset();
+    vi.mocked(save).mockReset();
   });
 
   it("leaves the report hidden and shows 'Cancelled.' when the user dismisses the picker", async () => {
@@ -203,5 +205,140 @@ describe("wireUp", () => {
     expect(root.querySelector("#status")?.textContent).toContain("permission denied");
     expect(root.querySelector<HTMLElement>("#report")?.hidden).toBe(true);
     expect(btn.disabled).toBe(false);
+  });
+});
+
+describe("export buttons", () => {
+  let root: HTMLElement;
+
+  async function runScan(records: PhotoRecord[]): Promise<void> {
+    vi.mocked(open).mockResolvedValue("/tmp/photos");
+    vi.mocked(invoke).mockResolvedValue({ records, total: records.length });
+    root.querySelector<HTMLButtonElement>("#pick-dir")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+
+  beforeEach(() => {
+    root = document.createElement("div");
+    renderInitial(root);
+    wireUp(root);
+    vi.mocked(invoke).mockReset();
+    vi.mocked(open).mockReset();
+    vi.mocked(save).mockReset();
+  });
+
+  it("appear in the report section after a scan and not before", async () => {
+    // Before scan: no export buttons
+    expect(root.querySelector("#export-json")).toBeNull();
+    await runScan([
+      {
+        path: "/a.jpg",
+        size_bytes: 1,
+        format: "JPEG",
+        parse_status: "ok",
+        takeout_sidecar_present: false,
+      },
+    ]);
+    expect(root.querySelector("#export-json")).not.toBeNull();
+    expect(root.querySelector("#export-csv")).not.toBeNull();
+  });
+
+  it("JSON button opens the save dialog with a .json filter and calls export_file", async () => {
+    await runScan([
+      {
+        path: "/a.jpg",
+        size_bytes: 10,
+        format: "JPEG",
+        parse_status: "ok",
+        takeout_sidecar_present: false,
+      },
+    ]);
+    vi.mocked(invoke).mockClear(); // scan_directory already recorded
+    vi.mocked(save).mockResolvedValue("/tmp/out.json");
+    vi.mocked(invoke).mockResolvedValue(undefined);
+
+    root.querySelector<HTMLButtonElement>("#export-json")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(vi.mocked(save)).toHaveBeenCalledWith({
+      defaultPath: "photo-exit-report.json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+      "export_file",
+      expect.objectContaining({ path: "/tmp/out.json" })
+    );
+    const call = vi.mocked(invoke).mock.calls[0];
+    const payload = call[1] as { content: string };
+    const parsed = JSON.parse(payload.content);
+    expect(parsed.report.totalCount).toBe(1);
+    expect(parsed.records[0].path).toBe("/a.jpg");
+  });
+
+  it("CSV button invokes export_file with a CSV body", async () => {
+    await runScan([
+      {
+        path: "/a.jpg",
+        size_bytes: 10,
+        format: "JPEG",
+        parse_status: "ok",
+        takeout_sidecar_present: false,
+      },
+    ]);
+    vi.mocked(invoke).mockClear();
+    vi.mocked(save).mockResolvedValue("/tmp/out.csv");
+    vi.mocked(invoke).mockResolvedValue(undefined);
+
+    root.querySelector<HTMLButtonElement>("#export-csv")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(vi.mocked(save)).toHaveBeenCalledWith({
+      defaultPath: "photo-exit-photos.csv",
+      filters: [{ name: "CSV", extensions: ["csv"] }],
+    });
+    const payload = vi.mocked(invoke).mock.calls[0][1] as { content: string };
+    expect(payload.content.split("\n")[0]).toMatch(/^path,size_bytes,format/);
+  });
+
+  it("shows 'Cancelled.' and does not call export_file when the save dialog is dismissed", async () => {
+    await runScan([
+      {
+        path: "/a.jpg",
+        size_bytes: 1,
+        format: "JPEG",
+        parse_status: "ok",
+        takeout_sidecar_present: false,
+      },
+    ]);
+    vi.mocked(invoke).mockClear();
+    vi.mocked(save).mockResolvedValue(null);
+
+    root.querySelector<HTMLButtonElement>("#export-json")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(vi.mocked(invoke)).not.toHaveBeenCalled();
+    expect(root.querySelector("#export-status")?.textContent).toContain("Cancelled");
+  });
+
+  it("surfaces a write error without crashing", async () => {
+    await runScan([
+      {
+        path: "/a.jpg",
+        size_bytes: 1,
+        format: "JPEG",
+        parse_status: "ok",
+        takeout_sidecar_present: false,
+      },
+    ]);
+    vi.mocked(invoke).mockClear();
+    vi.mocked(save).mockResolvedValue("/root/out.json");
+    vi.mocked(invoke).mockRejectedValue("permission denied");
+
+    root.querySelector<HTMLButtonElement>("#export-json")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    const statusEl = root.querySelector<HTMLElement>("#export-status")!;
+    expect(statusEl.className).toBe("error");
+    expect(statusEl.textContent).toContain("permission denied");
   });
 });
