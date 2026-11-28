@@ -52,10 +52,11 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      shell:     ${{ steps.filter.outputs.shell }}
-      mcp:       ${{ steps.filter.outputs.mcp }}
-      gui:       ${{ steps.filter.outputs.gui }}
-      exif_scan: ${{ steps.filter.outputs.exif_scan }}
+      shell:          ${{ steps.filter.outputs.shell }}
+      mcp:            ${{ steps.filter.outputs.mcp }}
+      gui:            ${{ steps.filter.outputs.gui }}
+      exif_scan:      ${{ steps.filter.outputs.exif_scan }}
+      gui_photo_exit: ${{ steps.filter.outputs.gui_photo_exit }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -78,6 +79,13 @@ jobs:
               - 'gui/**'
               - '.github/workflows/**'
             exif_scan:
+              - 'exif-scan/**'
+              - '.github/workflows/**'
+            # gui-photo-exit has a path dependency on exif-scan, so a
+            # library change must retrigger the GUI build. Workflow
+            # changes always force the full matrix as before.
+            gui_photo_exit:
+              - 'gui-photo-exit/**'
               - 'exif-scan/**'
               - '.github/workflows/**'
 
@@ -376,14 +384,83 @@ jobs:
         working-directory: exif-scan
         run: cargo test
 
-  # Sums the five CI suites' real test counts and force-pushes a single
+  gui-photo-exit-linux:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.gui_photo_exit == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      ts_count:   ${{ steps.ts-tests.outputs.count }}
+      rust_count: ${{ steps.rust-tests.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
+            librsvg2-dev patchelf build-essential curl wget file libssl-dev libgtk-3-dev
+      - name: Rust lint (clippy, warnings-as-errors)
+        working-directory: gui-photo-exit/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Install frontend dependencies
+        working-directory: gui-photo-exit
+        run: npm ci
+      - name: Type-check and build frontend
+        working-directory: gui-photo-exit
+        run: npm run build
+      - name: Run frontend unit tests
+        id: ts-tests
+        working-directory: gui-photo-exit
+        run: |
+          npm test | tee /tmp/photo-exit-vitest.log
+          count=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/photo-exit-vitest.log | grep -oE "Tests[[:space:]]+[0-9]+ passed" | awk '{print $2}')
+          [ -n "$count" ] || { echo "Failed to parse photo-exit vitest count"; exit 1; }
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - name: Run Rust test suite
+        id: rust-tests
+        working-directory: gui-photo-exit/src-tauri
+        run: |
+          cargo test | tee /tmp/photo-exit-cargo.log
+          count=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/photo-exit-cargo.log | grep -oE "test result: ok\. [0-9]+ passed" | awk '{sum+=$4} END{print sum}')
+          [ -n "$count" ] && [ "$count" != "0" ] || { echo "Failed to parse photo-exit cargo test count"; exit 1; }
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+  gui-photo-exit-macos:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.gui_photo_exit == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - name: Install frontend dependencies
+        working-directory: gui-photo-exit
+        run: npm ci
+      - name: Type-check and build frontend
+        working-directory: gui-photo-exit
+        run: npm run build
+      - name: Run frontend unit tests
+        working-directory: gui-photo-exit
+        run: npm test
+      - name: Run Rust test suite
+        working-directory: gui-photo-exit/src-tauri
+        run: cargo test
+
+  # Sums all CI suites' real test counts and force-pushes a single
   # orphan commit to the `badges` branch with a shields.io endpoint-badge
   # JSON. Runs only on push-to-main so PR branches don't flap the badge;
   # README.md's `tests` badge reads directly from this branch's raw URL.
   # Force-push keeps the branch at one commit forever (shields.io reads
   # the tip; past counts aren't meaningful on their own).
   update-test-count-badge:
-    needs: [linux, mcp-linux, gui-linux, exif-scan-linux]
+    needs: [linux, mcp-linux, gui-linux, exif-scan-linux, gui-photo-exit-linux]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -396,17 +473,19 @@ jobs:
           TS_COUNT: ${{ needs.gui-linux.outputs.ts_count }}
           RUST_COUNT: ${{ needs.gui-linux.outputs.rust_count }}
           EXIF_SCAN_COUNT: ${{ needs.exif-scan-linux.outputs.count }}
+          PHOTO_EXIT_TS_COUNT: ${{ needs.gui-photo-exit-linux.outputs.ts_count }}
+          PHOTO_EXIT_RUST_COUNT: ${{ needs.gui-photo-exit-linux.outputs.rust_count }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
           set -eo pipefail
-          for v in SHELL_COUNT PYTHON_COUNT TS_COUNT RUST_COUNT EXIF_SCAN_COUNT; do
+          for v in SHELL_COUNT PYTHON_COUNT TS_COUNT RUST_COUNT EXIF_SCAN_COUNT PHOTO_EXIT_TS_COUNT PHOTO_EXIT_RUST_COUNT; do
             if [ -z "${!v}" ]; then
               echo "$v is empty - aborting rather than publishing a wrong total" >&2
               exit 1
             fi
           done
-          TOTAL=$((SHELL_COUNT + PYTHON_COUNT + TS_COUNT + RUST_COUNT + EXIF_SCAN_COUNT))
+          TOTAL=$((SHELL_COUNT + PYTHON_COUNT + TS_COUNT + RUST_COUNT + EXIF_SCAN_COUNT + PHOTO_EXIT_TS_COUNT + PHOTO_EXIT_RUST_COUNT))
           BADGE_JSON="{\"schemaVersion\":1,\"label\":\"tests\",\"message\":\"${TOTAL} passing\",\"color\":\"brightgreen\"}"
           echo "Publishing: $BADGE_JSON"
 
@@ -416,6 +495,6 @@ jobs:
           git init -q -b badges
           git -c user.email="noreply@github.com" -c user.name="bmug2 badge updater" add test-count.json
           git -c user.email="noreply@github.com" -c user.name="bmug2 badge updater" \
-            commit -q -m "update test count: ${TOTAL} (shell:${SHELL_COUNT}, python:${PYTHON_COUNT}, rust:${RUST_COUNT}, ts:${TS_COUNT}, exif-scan:${EXIF_SCAN_COUNT})"
+            commit -q -m "update test count: ${TOTAL} (shell:${SHELL_COUNT}, python:${PYTHON_COUNT}, rust:${RUST_COUNT}, ts:${TS_COUNT}, exif-scan:${EXIF_SCAN_COUNT}, photo-exit-rust:${PHOTO_EXIT_RUST_COUNT}, photo-exit-ts:${PHOTO_EXIT_TS_COUNT})"
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
           git push -f origin badges
