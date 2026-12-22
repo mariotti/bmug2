@@ -1144,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "gui-photo-exit"
-version = "0.1.3"
+version = "0.1.5"
 dependencies = [
  "exif-scan",
  "serde",
