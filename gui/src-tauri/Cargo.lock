@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "gui"
-version = "2.19.1"
+version = "2.19.3"
 dependencies = [
  "serde",
  "serde_json",
