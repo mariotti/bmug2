@@ -100,11 +100,18 @@ subtree would be invisible).
 
 | Package                            | Installed | Reached via                                    | Advisory                                           | Status  | Notes |
 |------------------------------------|-----------|------------------------------------------------|----------------------------------------------------|---------|-------|
-| `glib` (crates.io)                 | `0.18.5`  | `tauri` → `muda` → `gtk` 0.18 (Linux build only) | [GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g) / [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429) (unsoundness in `VariantStrIter` iterator impl) | `known-upstream-pending` | Patched upstream in `glib` 0.20.0, but the 0.18 line is pinned by Tauri 2.x's muda/gtk-rs transitive. We're on `tauri` 2.12.7 (latest stable, verified 2026-11-20); the 2.12.6/2.12.7 patch bumps didn't advance gtk/muda. Only `3.0.0-alpha.6` is newer. Linux-only. Re-check when Tauri 2.x updates muda/gtk, or when Tauri 3 ships stable. |
-| `proc-macro-error` (crates.io)     | `1.0.4`   | `tauri` → `muda` → `gtk` → `glib-macros` (Linux-only) | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370) (unmaintained) | `unmaintained-upstream` | Informational advisory: no active maintainer. No fix version by design. Reaches us via the same Linux GTK subtree as `glib`; moves with it. |
 | `zbus_names` (crates.io)           | `4.3.5`   | `tauri-plugin-opener` → `zbus` (Linux only)    | [RUSTSEC-2026-0371](https://rustsec.org/advisories/RUSTSEC-2026-0371) (unmaintained) | `unmaintained-upstream` | Informational. Part of the `zbus` 5.x transitive carried by `tauri-plugin-opener` on Linux (D-Bus for `xdg-open`-style dispatch). `zbus` ecosystem split between maintained and unmaintained sub-crates; the opener plugin would need to switch to a maintained alternative, or absorb its own. |
 | `zvariant` (crates.io)             | `5.15.1`  | `tauri-plugin-opener` → `zbus` (Linux only)    | [RUSTSEC-2026-0370](https://rustsec.org/advisories/RUSTSEC-2026-0370) (unmaintained) | `unmaintained-upstream` | Same chain / same rationale as `zbus_names`. |
 | `zvariant_derive` (crates.io)      | `5.15.1`  | `tauri-plugin-opener` → `zbus` (Linux only)    | [RUSTSEC-2026-0372](https://rustsec.org/advisories/RUSTSEC-2026-0372) (unmaintained) | `unmaintained-upstream` | Same chain / same rationale as `zvariant`. |
+
+**Resolved in tauri 2.13.1 (bundled bump 2026-12-22)**: `glib`
+(GHSA-wrw7-89jp-8q8g / RUSTSEC-2024-0429) and `proc-macro-error`
+(RUSTSEC-2024-0370) both came in via the Linux gtk-rs subtree pinned
+to 0.18 by muda/gtk-rs. Tauri 2.13's bump of muda to a newer gtk-rs
+line (atk/cairo-rs/glib 0.18 → 0.19/0.22, proc-macro-error dropped
+entirely) closed both advisories. Dependabot alerts #2 and #3
+auto-closed. First time the `known-upstream-pending` pipeline paid
+off end-to-end.
 
 When this table is empty the whole section still stays (empty table
 beats "did they forget to check?").
