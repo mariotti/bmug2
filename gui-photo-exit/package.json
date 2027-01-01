@@ -17,9 +17,9 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "@vitest/coverage-v8": "^5.0.4",
-    "jsdom": "^31.0.1",
-    "typescript": "~7.0.2",
-    "vite": "^8.0.16",
+    "jsdom": "^31.3.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.0.0"
   }
 }
